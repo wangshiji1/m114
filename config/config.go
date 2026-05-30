@@ -9,12 +9,22 @@ import (
 )
 
 type Repo struct {
-	Name string `yaml:"name"`
-	Path string `yaml:"path"`
+	Name    string `yaml:"name"`
+	Path    string `yaml:"path"`
+	SSHKey  string `yaml:"ssh_key,omitempty"`
 }
 
 type Config struct {
-	Repos []Repo `yaml:"repos"`
+	DefaultSSHKey string `yaml:"default_ssh_key,omitempty"`
+	AutoStash     bool   `yaml:"auto_stash,omitempty"`
+	Repos         []Repo `yaml:"repos"`
+}
+
+func (r *Repo) GetSSHKey(defaultKey string) string {
+	if r.SSHKey != "" {
+		return r.SSHKey
+	}
+	return defaultKey
 }
 
 func FindConfigFile() string {
@@ -55,8 +65,20 @@ func Load(path string) (*Config, error) {
 		if cfg.Repos[i].Name == "" {
 			cfg.Repos[i].Name = filepath.Base(cfg.Repos[i].Path)
 		}
+		cfg.Repos[i].SSHKey = expandHome(cfg.Repos[i].SSHKey)
 	}
+	cfg.DefaultSSHKey = expandHome(cfg.DefaultSSHKey)
 	return cfg, nil
+}
+
+func expandHome(p string) string {
+	if len(p) > 1 && p[:2] == "~/" {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
 }
 
 func Save(path string, cfg *Config) error {
@@ -69,6 +91,8 @@ func Save(path string, cfg *Config) error {
 
 func GenerateSample(path string) error {
 	cfg := &Config{
+		DefaultSSHKey: "~/.ssh/id_rsa",
+		AutoStash:     true,
 		Repos: []Repo{
 			{Name: "my-project", Path: "/path/to/my-project"},
 		},

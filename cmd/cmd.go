@@ -80,7 +80,8 @@ func newStatusCmd() *cobra.Command {
 				wg.Add(1)
 				go func(idx int, repo config.Repo) {
 					defer wg.Done()
-					statuses[idx] = gitops.GetStatus(repo.Path)
+					sshKey := repo.GetSSHKey(cfg.DefaultSSHKey)
+					statuses[idx] = gitops.GetStatusSSH(repo.Path, sshKey)
 					statuses[idx].Name = repo.Name
 				}(i, r)
 			}
@@ -93,7 +94,8 @@ func newStatusCmd() *cobra.Command {
 }
 
 func newPullCmd() *cobra.Command {
-	return &cobra.Command{
+	var autoStash bool
+	cmd := &cobra.Command{
 		Use:   "pull",
 		Short: "Batch git pull (rebase) for all repositories",
 		Run: func(cmd *cobra.Command, args []string) {
@@ -103,13 +105,22 @@ func newPullCmd() *cobra.Command {
 				os.Exit(1)
 			}
 
+			useAutoStash := autoStash || cfg.AutoStash
+
 			fmt.Println("==> Pulling all repositories...")
 			forEachRepo(cfg, false, func(repo config.Repo) {
-				out, err := gitops.Pull(repo.Path)
+				sshKey := repo.GetSSHKey(cfg.DefaultSSHKey)
+				opts := gitops.Options{
+					SSHKey:    sshKey,
+					AutoStash: useAutoStash,
+				}
+				out, err := gitops.Pull(repo.Path, opts)
 				display.OpResult(repo.Name, "pull", out, err)
 			})
 		},
 	}
+	cmd.Flags().BoolVarP(&autoStash, "autostash", "s", false, "Automatically stash local changes before pull, pop after (overrides config)")
+	return cmd
 }
 
 func newPushCmd() *cobra.Command {
@@ -125,7 +136,8 @@ func newPushCmd() *cobra.Command {
 
 			fmt.Println("==> Pushing all repositories...")
 			forEachRepo(cfg, false, func(repo config.Repo) {
-				out, err := gitops.Push(repo.Path)
+				sshKey := repo.GetSSHKey(cfg.DefaultSSHKey)
+				out, err := gitops.Push(repo.Path, sshKey)
 				display.OpResult(repo.Name, "push", out, err)
 			})
 		},
@@ -162,6 +174,7 @@ func newCommitCmd() *cobra.Command {
 
 func newCheckoutCmd() *cobra.Command {
 	var branch string
+	var force bool
 	cmd := &cobra.Command{
 		Use:   "checkout",
 		Short: "Batch git checkout to specified branch for all repositories",
@@ -179,12 +192,16 @@ func newCheckoutCmd() *cobra.Command {
 
 			fmt.Printf("==> Checking out %q in all repositories...\n", branch)
 			forEachRepo(cfg, false, func(repo config.Repo) {
+				if force {
+					gitops.Stash(repo.Path, "gitmgr-checkout-stash")
+				}
 				out, err := gitops.Checkout(repo.Path, branch)
 				display.OpResult(repo.Name, "checkout "+branch, out, err)
 			})
 		},
 	}
 	cmd.Flags().StringVarP(&branch, "branch", "b", "", "branch name (required)")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "Stash local changes before checkout")
 	return cmd
 }
 
@@ -201,7 +218,8 @@ func newFetchCmd() *cobra.Command {
 
 			fmt.Println("==> Fetching all repositories...")
 			forEachRepo(cfg, true, func(repo config.Repo) {
-				out, err := gitops.Fetch(repo.Path)
+				sshKey := repo.GetSSHKey(cfg.DefaultSSHKey)
+				out, err := gitops.Fetch(repo.Path, sshKey)
 				display.OpResult(repo.Name, "fetch", out, err)
 			})
 		},
@@ -242,10 +260,10 @@ func newBranchCmd() *cobra.Command {
 			for _, repo := range cfg.Repos {
 				branches, err := gitops.ListBranches(repo.Path)
 				if err != nil {
-					fmt.Printf("  ✗ [%s] %s\n", repo.Name, err)
+					fmt.Printf("  FAIL [%s] %s\n", repo.Name, err)
 					continue
 				}
-				fmt.Printf("  [%s] %s\n", repo.Name, branches)
+				fmt.Printf("  [%s] %v\n", repo.Name, branches)
 			}
 		},
 	}
